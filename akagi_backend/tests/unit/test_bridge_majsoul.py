@@ -158,7 +158,7 @@ class TestMajsoulBridge(unittest.TestCase):
                         "2z",
                         "3z",
                         "4z",
-                        "5z",  # 第 14 张，庄家自摸
+                        "1p",  # 第 14 张，庄家自摸
                     ],
                 },
             },
@@ -170,6 +170,8 @@ class TestMajsoulBridge(unittest.TestCase):
         self.assertEqual(result[0].type, "start_kyoku")
         self.assertEqual(result[1].type, "tsumo")
         self.assertEqual(result[1].actor, 0)
+        self.assertEqual(result[1].pai, "1p")
+        self.assertIn("N", result[0].tehais[0])
 
     # ========== tsumo/dahai 相关测试 ==========
 
@@ -243,12 +245,16 @@ class TestMajsoulBridge(unittest.TestCase):
 
         result = self.bridge.parse_liqi(liqi_message)
 
-        # 应该有 reach, dahai 和 reach_accepted 三个事件
-        self.assertEqual(len(result), 3)
+        self.assertEqual(len(result), 2)
         self.assertEqual(result[0].type, "reach")
         self.assertEqual(result[0].actor, 0)
         self.assertEqual(result[1].type, "dahai")
         self.assertTrue(result[1].tsumogiri)
+
+        next_action = {**liqi_message, "data": {"name": "ActionDealTile", "data": {"seat": 1, "tile": ""}}}
+        result = self.bridge.parse_liqi(next_action)
+        self.assertEqual([event.type for event in result], ["reach_accepted", "tsumo"])
+        self.assertEqual(result[0].actor, 0)
 
     # ========== 副露相关测试 ==========
 
