@@ -3,7 +3,7 @@ name: Android
 on:
   push:
     branches: ['android/**']
-    paths: ['android/**', 'native/**', 'scripts/mobile/**', 'scripts/android_protocol_fixtures.py', '.github/workflows/android.yml', 'models/**', 'assets/liqi.json']
+    paths: ['android/**', 'native/**', 'scripts/mobile/**', 'scripts/android_protocol_fixtures.py', '.github/workflows/android.yml', 'models/**', 'assets/liqi.json', 'akagi_backend/akagi_ng/bridge/majsoul/**']
   workflow_dispatch:
     inputs:
       reuse_tested_run:

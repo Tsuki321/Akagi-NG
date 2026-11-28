@@ -16,6 +16,7 @@ internal class MjaiAdapter(val identity: GameIdentity) {
     private val hand = mutableListOf<String>()
     private var drawn: String? = null
     private var doras = emptyList<String>()
+    private var pendingRiichi: Int? = null
     private val pons = Array(4) { mutableMapOf<String, List<String>>() }
     var hasRound: Boolean = false
         private set
@@ -27,16 +28,29 @@ internal class MjaiAdapter(val identity: GameIdentity) {
 
     fun acceptsOperation(action: LiqiAction): Boolean {
         val operation = action.data.optJSONObject("operation") ?: return false
-        return operation.optInt("seat", -1) == identity.seat &&
-            (operation.optJSONArray("operationList")?.length() ?: 0) > 0
+        if (operation.optInt("seat", -1) != identity.seat ||
+            (operation.optJSONArray("operationList")?.length() ?: 0) == 0) return false
+        val ownAction = action.data.optInt("seat", -1) == identity.seat
+        return when (action.name) {
+            "ActionNewRound" -> drawn != null
+            "ActionDealTile" -> ownAction
+            "ActionChiPengGang" -> ownAction && action.data.getInt("type") in 0..1
+            "ActionDiscardTile", "ActionAnGangAddGang", "ActionBaBei" -> !ownAction
+            else -> false
+        }
     }
 
     fun apply(action: LiqiAction): List<JSONObject> {
         val data = action.data
         val result = mutableListOf<JSONObject>()
-        if (action.name !in setOf("ActionMJStart", "ActionNewRound")) {
+        if (action.name != "ActionMJStart" && action.name != "ActionNewRound") {
             requireProtocol(hasRound, "Game action arrived before a complete round")
+            // A ron on the declaration discard voids the deposit.
+            pendingRiichi?.let { actor ->
+                if (!voidsRiichi(action)) result += event("reach_accepted", "actor" to actor)
+            }
         }
+        pendingRiichi = null
         when (action.name) {
             "ActionMJStart" -> Unit
             "ActionNewRound" -> result.addAll(newRound(data))
@@ -59,8 +73,6 @@ internal class MjaiAdapter(val identity: GameIdentity) {
                 result += event("dahai", "actor" to actor, "pai" to pai, "tsumogiri" to tsumogiri)
                 if (actor == identity.seat) {
                     if (tsumogiri) {
-                        // The dealer's initial fourteen tiles have no distinct draw in Liqi.
-                        // Follow the reference's sorted split; remove the observed tile exactly.
                         if (drawn == pai) drawn = null else {
                             remove(pai)
                             saveDraw()
@@ -71,8 +83,7 @@ internal class MjaiAdapter(val identity: GameIdentity) {
                         saveDraw()
                     }
                 }
-                // This ordering deliberately matches the existing desktop MJAI bridge.
-                if (reach) result += event("reach_accepted", "actor" to actor)
+                if (reach) pendingRiichi = actor
             }
             "ActionChiPengGang" -> result += openMeld(data)
             "ActionAnGangAddGang" -> result += closedOrAddedKan(data)
@@ -88,7 +99,8 @@ internal class MjaiAdapter(val identity: GameIdentity) {
             }
             "ActionHule", "ActionNoTile", "ActionLiuJu" -> {
                 hasRound = false
-                return listOf(event("end_kyoku"))
+                result += event("end_kyoku")
+                return result
             }
             else -> throw ProtocolException("Unsupported game action ${action.name}")
         }
@@ -102,8 +114,16 @@ internal class MjaiAdapter(val identity: GameIdentity) {
         return result
     }
 
+    private fun voidsRiichi(action: LiqiAction): Boolean = when (action.name) {
+        "ActionHule" -> action.data.optJSONArray("hules")?.let { wins ->
+            (0 until wins.length()).any { !wins.getJSONObject(it).optBoolean("zimo") }
+        } ?: false
+        "ActionLiuJu" -> action.data.getInt("type") == THREE_RONS
+        else -> false
+    }
+
     private fun newRound(data: JSONObject): List<JSONObject> {
-        val tiles = data.strings("tiles").map(::tile).sortedBy(::tileOrder)
+        val tiles = data.strings("tiles").map(::tile)
         requireProtocol(tiles.size == 13 || tiles.size == 14, "Incomplete starting hand")
         val dealer = data.getInt("ju")
         requireProtocol(dealer in 0 until identity.playerCount, "Invalid dealer seat")
@@ -121,7 +141,8 @@ internal class MjaiAdapter(val identity: GameIdentity) {
         doras = listOf(tile(initialDoras.first()))
         pons.forEach { it.clear() }
         hand.clear()
-        hand.addAll(tiles.take(13))
+        hand.addAll(tiles.take(13).sortedBy(::tileOrder))
+        // The dealer's draw follows the thirteen dealt tiles on the wire.
         drawn = tiles.getOrNull(13)
         hasRound = true
         val hands = List(4) { seat -> if (seat == identity.seat) hand.toList() else List(13) { "?" } }
@@ -205,6 +226,7 @@ internal class MjaiAdapter(val identity: GameIdentity) {
     }
 
     companion object {
+        private const val THREE_RONS = 5
         private val HONORS = listOf("E", "S", "W", "N", "P", "F", "C")
 
         fun tile(tile: String): String {

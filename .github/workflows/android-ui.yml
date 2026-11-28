@@ -3,7 +3,7 @@ name: Android UI validation
 on:
   push:
     branches: ['android/**']
-    paths: ['android/**', 'scripts/android_protocol_fixtures.py', 'scripts/mobile/run_emulator_checks.sh', 'scripts/mobile/test_assistance.cjs', '.github/workflows/android-ui.yml']
+    paths: ['android/**', 'assets/liqi.json', 'akagi_backend/akagi_ng/bridge/majsoul/**', 'scripts/android_protocol_fixtures.py', 'scripts/mobile/run_emulator_checks.sh', 'scripts/mobile/test_assistance.cjs', '.github/workflows/android-ui.yml']
   workflow_dispatch:
 
 permissions:

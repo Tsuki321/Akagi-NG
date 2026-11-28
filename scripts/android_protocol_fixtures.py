@@ -170,7 +170,7 @@ def make_traces() -> list[dict]:
     trace.action("ActionDealTile", {"seat": 2, "tile": ""})
     trace.action("ActionDiscardTile", {"seat": 2, "tile": "1z", "moqie": True})
     trace.action("ActionDealTile", {"seat": 1, "tile": "5p", "operation": operation(1)})
-    trace.action("ActionAnGangAddGang", {"seat": 1, "type": 2, "tiles": "5p"})
+    trace.action("ActionAnGangAddGang", {"seat": 1, "type": 2, "tiles": "5p", "operation": operation(1)})
     trace.action("ActionDealTile", {"seat": 1, "tile": "2p", "doras": ["9p", "2s"], "operation": operation(1)})
     trace.action("ActionDiscardTile", {"seat": 1, "tile": "2p", "moqie": True})
     traces.append(trace.export())
@@ -192,13 +192,21 @@ def make_traces() -> list[dict]:
     trace.action("ActionNewRound", new_round(
         ["1m", "9m", "1p", "2p", "3p", "0p", "6p", "7p", "1s", "2s", "3s", "1z", "2z", "4z"],
         players=3, operation=operation(0)))
-    trace.action("ActionBaBei", {"seat": 0, "moqie": True})
+    trace.action("ActionBaBei", {"seat": 0, "moqie": True, "operation": operation(0)})
     trace.action("ActionDealTile", {"seat": 0, "tile": "4z", "operation": operation(0)})
     trace.action("ActionBaBei", {"seat": 0, "moqie": True})
     trace.action("ActionDealTile", {"seat": 0, "tile": "0s", "operation": operation(0)})
     trace.action("ActionDiscardTile", {"seat": 0, "tile": "0s", "moqie": True})
     trace.action("ActionDealTile", {"seat": 1, "tile": ""})
     trace.action("ActionDiscardTile", {"seat": 1, "tile": "7z", "moqie": True})
+    traces.append(trace.export())
+
+    trace = Trace("riichi_discard_ron", seat=2)
+    trace.action("ActionNewRound", new_round(
+        ["1m", "2m", "3m", "4m", "0m", "6m", "2p", "3p", "4p", "5s", "6s", "7s", "5z"]))
+    trace.action("ActionDiscardTile", {"seat": 1, "tile": "5z", "moqie": True,
+                                       "isLiqi": True, "operation": operation(2, 9)})
+    trace.action("ActionHule", {"hules": [{"seat": 2, "zimo": False}]})
     traces.append(trace.export())
 
     trace = Trace("chi_and_open_kan", seat=1)

@@ -117,6 +117,28 @@ class MahjongSoulProtocolTest {
     }
 
     @Test
+    fun inferenceWaitsForTheReplacementDrawAfterOwnKanOrNorthDraw() {
+        for ((name, call) in listOf("pon_red_kakan" to "kakan", "three_player_repeated_kita" to "nukidora")) {
+            val protocol = MahjongSoulProtocol(schemaJson)
+            val events = captures(case(name)).flatMap { protocol.accept(it.toString()).events }.map(::JSONObject)
+            val callIndex = events.indexOfFirst { it.getString("type") == call }
+            assertFalse(events[callIndex].getBoolean("can_act"))
+            assertEquals("tsumo", events[callIndex + 1].getString("type"))
+            assertTrue(events[callIndex + 1].getBoolean("can_act"))
+            if (call == "kakan") assertTrue(events.single { it.getString("type") == "pon" }.getBoolean("can_act"))
+        }
+    }
+
+    @Test
+    fun ronOnTheRiichiDiscardVoidsAcceptance() {
+        val protocol = MahjongSoulProtocol(schemaJson)
+        val events = captures(case("riichi_discard_ron"))
+            .flatMap { protocol.accept(it.toString()).events }.map(::JSONObject)
+        assertEquals(listOf("reach", "dahai", "end_kyoku"), events.takeLast(3).map { it.getString("type") })
+        assertEquals("dahai", events.single { it.getBoolean("can_act") }.getString("type"))
+    }
+
+    @Test
     fun reconnectReplaysTheCompleteRoundButInfersOnlyOnTheCurrentDecision() {
         val protocol = MahjongSoulProtocol(schemaJson)
         val update = captures(case("reconnect_history")).map { protocol.accept(it.toString()) }.last()
@@ -142,7 +164,8 @@ class MahjongSoulProtocolTest {
         val draw = events.single { it.getString("type") == "tsumo" }
         val hand = round.getJSONArray("tehais").getJSONArray(0)
         assertEquals(13, hand.length())
-        assertEquals("C", draw.getString("pai"))
+        assertEquals("F", draw.getString("pai"))
+        assertTrue((0 until hand.length()).any { hand.getString(it) == "C" })
         assertEquals(4, round.getJSONArray("scores").length())
         assertEquals(0, round.getJSONArray("scores").getInt(3))
     }
