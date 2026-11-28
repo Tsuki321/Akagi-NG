@@ -9,8 +9,13 @@ collect() {
 trap collect EXIT
 apk=artifacts/distribution/Akagi-Android-16.apk
 adb install -r "$apk"
-adb push artifacts/release-model-imports/replacement-4p.akagimodel /sdcard/Download/Replacement-4p.akagimodel
-adb push artifacts/release-model-imports/replacement-3p.akagimodel /sdcard/Download/Replacement-3p.akagimodel
+s42_bundle=${1:-}
+if [[ -n "$s42_bundle" ]]; then
+  adb push "$s42_bundle" /sdcard/Download/Mortal-S42.akagimodel
+else
+  adb push artifacts/release-model-imports/replacement-4p.akagimodel /sdcard/Download/Replacement-4p.akagimodel
+  adb push artifacts/release-model-imports/replacement-3p.akagimodel /sdcard/Download/Replacement-3p.akagimodel
+fi
 adb shell wm size 1080x2340
 adb shell wm density 420
 adb shell settings put system accelerometer_rotation 0
@@ -19,8 +24,8 @@ adb shell input keyevent 82
 adb logcat -c
 adb shell am start -n org.akagi.mobile/.MainActivity
 sleep 4
-python - <<'PY'
-import re, subprocess, time, xml.etree.ElementTree as ET
+python - "$s42_bundle" <<'PY'
+import re, subprocess, sys, time, xml.etree.ElementTree as ET
 from pathlib import Path
 
 out = Path('artifacts/release-device')
@@ -106,14 +111,14 @@ def wait_text(expected, scroll_down=False):
             return content
         assert 'Model was not changed.' not in content, content
         assert 'Local AI check failed' not in content, content
+        assert 'Saved-hand check failed' not in content, content
         if scroll_down:
             swipe(True)
         time.sleep(.5)
     raise AssertionError(f'Release did not show {expected}')
 
 
-def select_bundle(players):
-    name = f'Replacement-{players}p.akagimodel'
+def select_bundle(name):
     time.sleep(1)
     if click(lambda a: a.get('text') == name):
         return
@@ -152,9 +157,23 @@ assert click(lambda a: a.get('content-desc','').startswith('Open Akagi advice'))
 time.sleep(1)
 assert click(lambda a: a.get('content-desc')=='Open settings'), 'Missing settings control'
 time.sleep(1)
+if sys.argv[1]:
+    reveal_click(lambda a: a.get('content-desc') == 'Import four-player model')
+    select_bundle('Mortal-S42.akagimodel')
+    imported = wait_text('4-player model updated.')
+    assert 'Mortal-S42' in imported, imported
+    checked = verify_selected_models()
+    subprocess.run(['adb','shell','input','keyevent','KEYCODE_BACK'],check=True)
+    wait_click(lambda a: a.get('content-desc') == 'Open settings', 'settings after model check')
+    reveal_click(lambda a: a.get('text') == 'Check saved hand')
+    replay = wait_text('Saved hand:', scroll_down=True)
+    (out/'mortal-s42.txt').write_text(f'{imported}\n{checked}\n{replay}\n', encoding='utf-8')
+    print('PASS: signed Android app imported Mortal-S42, checked both modes, and ran the native saved hand.')
+    raise SystemExit(0)
+
 for players, mode in ((4, 'four-player'), (3, 'three-player')):
     reveal_click(lambda a: a.get('content-desc') == f'Import {mode} model')
-    select_bundle(players)
+    select_bundle(f'Replacement-{players}p.akagimodel')
     content = wait_text(f'{players}-player model updated.')
     (out/f'import-{players}p.txt').write_text(content)
     with (out/f'release-import-{players}p.png').open('wb') as screenshot:
@@ -220,6 +239,7 @@ subprocess.run(['adb','shell','input','keyevent','KEYCODE_BACK'],check=True)
 wait_click(lambda a: a.get('content-desc')=='Collapse advice', 'Collapse advice after closing settings')
 print('PASS: signed release imported each model through Android DocumentsUI, retained independent choices after relaunch and reset, passed real inference, and restored compact controls.')
 PY
+if [[ -n "$s42_bundle" ]]; then exit 0; fi
 # Reinstall the identical signed APK to exercise Android's update path.
 adb install -r "$apk"
 adb shell am start -n org.akagi.mobile/.MainActivity

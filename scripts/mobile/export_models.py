@@ -273,28 +273,11 @@ class MortalGraph(torch.nn.Module):
         return self.dqn(self.brain(obs), mask)
 
 
-def export_model(network: Any, players: int, output: Path, fixtures: Path, native_cli: Path | None, report: dict[str, Any], validate_sanma: bool = False,
-                 *, checkpoint_path: Path | None = None, checkpoint_sha256: str | None = None) -> list[dict[str, Any]]:
-    filename, channels, actions, expected_sha = CHECKPOINTS[players]
-    checkpoint = checkpoint_path if checkpoint_path is not None else ROOT / "models" / filename
-    if checkpoint_path is not None:
-        filename = checkpoint.name
-        expected_sha = checkpoint_sha256 or sha256(checkpoint)
-    assert sha256(checkpoint) == expected_sha, f"Unexpected checkpoint: {checkpoint}"
-    state = torch.load(checkpoint, map_location="cpu", weights_only=True)
-    cfg = state["config"]
-    if cfg["control"]["version"] != 4 or "policy_net" in state or "current_dqn" not in state:
-        raise ValueError("Android replacement models must be Mortal v4 DQN checkpoints (current_dqn)")
+def capture_reference_cases(players: int, fixtures: Path, native_cli: Path | None, validate_sanma: bool = False):
     library = desktop_library(players)
+    _, channels, actions, _ = CHECKPOINTS[players]
     assert tuple(library.consts.obs_shape(4)) == (channels, 34)
     assert library.consts.ACTION_SPACE == actions
-    brain = network.Brain(obs_shape_func=library.consts.obs_shape, oracle_obs_shape_func=library.consts.oracle_obs_shape,
-                          conv_channels=cfg["resnet"]["conv_channels"], num_blocks=cfg["resnet"]["num_blocks"], version=4).eval()
-    dqn = network.DQN(action_space=actions, version=4).eval()
-    brain.load_state_dict(state["mortal"], strict=True)
-    dqn.load_state_dict(state["current_dqn"], strict=True)
-    graph = MortalGraph(brain, dqn).eval()
-
     cases: list[tuple[str, dict[str, Any]]] = []
     native_results = []
     native_errors = []
@@ -317,6 +300,37 @@ def export_model(network: Any, players: int, output: Path, fixtures: Path, nativ
             cases.append((f"{players}p_{name}_{i}", decision))
             if decision["kan_obs"] is not None:
                 cases.append((f"{players}p_{name}_{i}_kan", {"obs": decision["kan_obs"], "mask": decision["kan_mask"]}))
+    return library, cases, native_results, native_errors
+
+
+def reference_case(name: str, players: int, mask: np.ndarray, scores: np.ndarray) -> dict[str, Any]:
+    return {
+        "name": name, "players": players, "observation": f"reference/{name}.f32",
+        "mask_bits": sum(1 << i for i, legal in enumerate(mask) if legal),
+        "q_values": [float(q) if legal else None for q, legal in zip(scores, mask, strict=True)],
+        "argmax": int(scores.argmax()),
+    }
+
+
+def export_model(network: Any, players: int, output: Path, fixtures: Path, native_cli: Path | None, report: dict[str, Any], validate_sanma: bool = False,
+                 *, checkpoint_path: Path | None = None, checkpoint_sha256: str | None = None) -> list[dict[str, Any]]:
+    filename, channels, actions, expected_sha = CHECKPOINTS[players]
+    checkpoint = checkpoint_path if checkpoint_path is not None else ROOT / "models" / filename
+    if checkpoint_path is not None:
+        filename = checkpoint.name
+        expected_sha = checkpoint_sha256 or sha256(checkpoint)
+    assert sha256(checkpoint) == expected_sha, f"Unexpected checkpoint: {checkpoint}"
+    state = torch.load(checkpoint, map_location="cpu", weights_only=True)
+    cfg = state["config"]
+    if cfg["control"]["version"] != 4 or "policy_net" in state or "current_dqn" not in state:
+        raise ValueError("Android replacement models must be Mortal v4 DQN checkpoints (current_dqn)")
+    library, cases, native_results, native_errors = capture_reference_cases(players, fixtures, native_cli, validate_sanma)
+    brain = network.Brain(obs_shape_func=library.consts.obs_shape, oracle_obs_shape_func=library.consts.oracle_obs_shape,
+                          conv_channels=cfg["resnet"]["conv_channels"], num_blocks=cfg["resnet"]["num_blocks"], version=4).eval()
+    dqn = network.DQN(action_space=actions, version=4).eval()
+    brain.load_state_dict(state["mortal"], strict=True)
+    dqn.load_state_dict(state["current_dqn"], strict=True)
+    graph = MortalGraph(brain, dqn).eval()
 
     path = output / f"mortal{players}p.onnx"
     sample = cases[0][1]
@@ -347,10 +361,7 @@ def export_model(network: Any, players: int, output: Path, fixtures: Path, nativ
         asset_path = output / "reference" / f"{name}.f32"
         asset_path.parent.mkdir(parents=True, exist_ok=True)
         asset_path.write_bytes(obs.astype("<f4").tobytes())
-        bits = sum(1 << i for i, legal in enumerate(mask[0]) if legal)
-        reference_assets.append({"name": name, "players": players, "observation": f"reference/{name}.f32",
-                                 "mask_bits": bits, "q_values": [float(q) if legal else None for q, legal in zip(expected[0], mask[0], strict=True)],
-                                 "argmax": int(expected.argmax(-1)[0])})
+        reference_assets.append(reference_case(name, players, mask[0], expected[0]))
     description = {
         "file": path.name, "sha256": sha256(path), "checkpoint": filename,
         "checkpoint_sha256": expected_sha, "version": 4, "players": players,

@@ -59,7 +59,8 @@ def download_checkpoint(url: str, destination: Path) -> None:
         raise RuntimeError("Checkpoint download failed; check the HTTPS download URL and its expiry") from None
 
 
-def make_bundle(players: int, name: str, output: Path, cases: list[dict], report: dict, destination: Path) -> None:
+def make_bundle(players: int, name: str, output: Path, cases: list[dict], report: dict, destination: Path,
+                *, license_text: str | None = None) -> None:
     description = dict(report[f"{players}p"]["model"])
     graph = output / description["file"]
     if not description["native_compatible"] or not 0 < graph.stat().st_size <= MAX_MODEL_BYTES:
@@ -74,6 +75,8 @@ def make_bundle(players: int, name: str, output: Path, cases: list[dict], report
         archive.write(graph, "model.onnx")
         archive.writestr("manifest.json", json.dumps(description, indent=2, allow_nan=False) + "\n")
         archive.writestr("reference.json", reference)
+        if license_text is not None:
+            archive.writestr("LICENSE.txt", license_text)
 
 
 def main() -> None:

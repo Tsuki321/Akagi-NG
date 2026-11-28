@@ -6,16 +6,20 @@ on:
     paths: ['.github/workflows/android-model.yml']
   workflow_dispatch:
     inputs:
+      source:
+        description: Model to package
+        type: choice
+        options: [checkpoint, mortal-s42-onnx]
+        default: checkpoint
       players:
-        description: Game mode to replace
+        description: Game mode to replace (checkpoint only)
         type: choice
         options: ['4', '3']
         default: '4'
         required: true
       checkpoint_url:
-        description: Direct HTTPS download URL for your Mortal v4 DQN .pth checkpoint
+        description: Direct HTTPS download URL (required for .pth checkpoints)
         type: string
-        required: true
       model_name:
         description: Name shown in the app for this model
         type: string
@@ -25,9 +29,13 @@ on:
         description: Expected checkpoint SHA-256 (optional)
         type: string
         required: false
+      signed_android_run:
+        description: Optional signed Android workflow run ID for an S42 device test
+        type: string
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   convert:
@@ -53,28 +61,71 @@ jobs:
           python -m pip install --disable-pip-version-check torch==2.11.0 --index-url https://download.pytorch.org/whl/cpu
           python -m pip install --disable-pip-version-check numpy==2.4.4 onnx==1.20.1 onnxruntime==1.24.3
       - name: Convert the selected checkpoint
+        if: ${{ inputs.source != 'mortal-s42-onnx' }}
         env:
-          CHECKPOINT_URL: ${{ inputs.checkpoint_url || format('https://raw.githubusercontent.com/{0}/{1}/models/mortal.pth', github.repository, github.sha) }}
+          CHECKPOINT_URL: ${{ github.event_name == 'push' && format('https://raw.githubusercontent.com/{0}/{1}/models/mortal.pth', github.repository, github.sha) || inputs.checkpoint_url }}
           MODEL_PLAYERS: ${{ inputs.players || '4' }}
           MODEL_NAME: ${{ inputs.model_name || 'Bundled Mortal 4p conversion check' }}
           CHECKPOINT_SHA256: ${{ inputs.checkpoint_sha256 }}
+        run: |
+          if [[ -z "$CHECKPOINT_URL" ]]; then
+            echo 'Enter a direct HTTPS checkpoint URL for the checkpoint source.' >&2
+            exit 1
+          fi
+          python scripts/mobile/convert_checkpoint.py \
+            --players "$MODEL_PLAYERS" --checkpoint-url-env CHECKPOINT_URL \
+            --sha256 "$CHECKPOINT_SHA256" --name "$MODEL_NAME" \
+            --native-cli native/target/release/mortal-fixtures --output artifacts/converted-model
+      - name: Package the published Mortal-S42 ONNX export
+        if: ${{ inputs.source == 'mortal-s42-onnx' }}
         run: >-
-          python scripts/mobile/convert_checkpoint.py
-          --players "$MODEL_PLAYERS"
-          --checkpoint-url-env CHECKPOINT_URL
-          --sha256 "$CHECKPOINT_SHA256"
-          --name "$MODEL_NAME"
-          --native-cli native/target/release/mortal-fixtures
+          python scripts/mobile/package_mortal_s42.py --native-cli native/target/release/mortal-fixtures
           --output artifacts/converted-model
+      - name: Download the signed APK for device validation
+        if: ${{ inputs.source == 'mortal-s42-onnx' && inputs.signed_android_run != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: Akagi-Android-16
+          path: artifacts/distribution
+          run-id: ${{ inputs.signed_android_run }}
+          github-token: ${{ github.token }}
+      - name: Verify APK checksum and enable emulator acceleration
+        if: ${{ inputs.source == 'mortal-s42-onnx' && inputs.signed_android_run != '' }}
+        run: |
+          (cd artifacts/distribution && sha256sum --check SHA256SUMS.txt)
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Import Mortal-S42 and run it in the signed Android app
+        if: ${{ inputs.source == 'mortal-s42-onnx' && inputs.signed_android_run != '' }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -memory 4096
+          disable-animations: true
+          script: bash scripts/mobile/check_release.sh artifacts/converted-model/Mortal-S42.akagimodel
       - uses: actions/upload-artifact@v4
         with:
-          name: Mortal-${{ inputs.players || '4' }}p-Android-model
+          name: ${{ inputs.source == 'mortal-s42-onnx' && 'Mortal-S42-Android-model' || format('Mortal-{0}p-Android-model', inputs.players || '4') }}
           path: |
             artifacts/converted-model/*.akagimodel
             artifacts/converted-model/SHA256SUMS.txt
             artifacts/converted-model/conversion-report.json
           if-no-files-found: error
           retention-days: 30
+      - name: Save Mortal-S42 device evidence
+        if: ${{ always() && inputs.source == 'mortal-s42-onnx' && inputs.signed_android_run != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mortal-S42-Android-device
+          path: artifacts/release-device/
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Save validation failures
         if: failure()
         uses: actions/upload-artifact@v4
