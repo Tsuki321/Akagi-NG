@@ -11,6 +11,8 @@ from akagi_ng.schema.constants import MahjongConstants
 from akagi_ng.schema.notifications import NotificationCode
 from akagi_ng.schema.types import AkagiEvent, MJAIEvent
 
+THREE_RONS = 5
+
 
 class MajsoulBridge(BaseBridge):
     def __init__(self):
@@ -161,27 +163,20 @@ class MajsoulBridge(BaseBridge):
             tuple: (tehais_display, my_tehais, my_tsumohai)
         """
         tehais = [["?"] * MahjongConstants.TEHAI_SIZE for _ in range(MahjongConstants.SEATS_4P)]
-        my_tehais = ["?"] * MahjongConstants.TEHAI_SIZE
         my_tsumohai = None
 
-        for hai in range(MahjongConstants.TEHAI_SIZE):
-            my_tehais[hai] = MS_TILE_2_MJAI_TILE[tiles[hai]]
-
-        if len(tiles) == MahjongConstants.TEHAI_SIZE:
-            sorted_tehais = sorted(my_tehais, key=cmp_to_key(compare_pai))
-            tehais[self.seat] = list(sorted_tehais)
-            my_tehais = sorted_tehais
-        elif len(tiles) == MahjongConstants.TSUMO_TEHAI_SIZE:
-            # 将14张牌排序后，前13张作为手牌，最后1张作为摸牌
-            all_tiles = sorted(
-                [*my_tehais, MS_TILE_2_MJAI_TILE[tiles[MahjongConstants.TEHAI_SIZE]]], key=cmp_to_key(compare_pai)
-            )
-            my_tehais = all_tiles[: MahjongConstants.TEHAI_SIZE]
-            my_tsumohai = all_tiles[MahjongConstants.TEHAI_SIZE]
-            tehais[self.seat] = list(my_tehais)
-        else:
+        if len(tiles) not in (MahjongConstants.TEHAI_SIZE, MahjongConstants.TSUMO_TEHAI_SIZE):
             logger.error(f"Unexpected tile count in ActionNewRound: {len(tiles)}")
             return [], [], None
+
+        my_tehais = sorted(
+            (MS_TILE_2_MJAI_TILE[tile] for tile in tiles[: MahjongConstants.TEHAI_SIZE]),
+            key=cmp_to_key(compare_pai),
+        )
+        tehais[self.seat] = list(my_tehais)
+        if len(tiles) == MahjongConstants.TSUMO_TEHAI_SIZE:
+            # 第 14 张牌是庄家的摸牌。
+            my_tsumohai = MS_TILE_2_MJAI_TILE[tiles[-1]]
 
         return tehais, my_tehais, my_tsumohai
 
@@ -413,6 +408,13 @@ class MajsoulBridge(BaseBridge):
         ret: list[MJAIEvent] = []
         action_data = liqi_message["data"]
         action_name = action_data["name"]
+        if accept_reach := self.accept_reach:
+            self.accept_reach = None
+            data = action_data.get("data", {})
+            ron = action_name == "ActionHule" and any(not win.get("zimo", False) for win in data.get("hules", []))
+            triple_ron = action_name == "ActionLiuJu" and data.get("type") == THREE_RONS
+            if action_name not in ("ActionMJStart", "ActionNewRound") and not (ron or triple_ron):
+                ret.append(accept_reach)
 
         match action_name:
             # 本局开始
@@ -435,12 +437,7 @@ class MajsoulBridge(BaseBridge):
                 ret.extend(self._handle_action_ba_bei(action_data))
             # 本局结束
             case "ActionHule" | "ActionNoTile" | "ActionLiuJu":
-                return [self.make_end_kyoku()]
-
-        # 立直确认
-        if accept_reach := self.accept_reach:
-            ret.append(accept_reach)
-            self.accept_reach = None
+                return [*ret, self.make_end_kyoku()]
 
         # 宝牌
         ret.extend(self._handle_dora_update(action_data))

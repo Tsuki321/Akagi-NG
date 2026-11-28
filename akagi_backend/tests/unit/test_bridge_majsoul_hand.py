@@ -453,18 +453,9 @@ class TestMajsoulBridgeKitaDebug(unittest.TestCase):
         }
         self.bridge.parse_liqi(liqi_message_new_round)
 
-        # 预期初始状态（使用新逻辑：全排序并分割）：
-        # 所有牌排序: 'E' x12, 'S', 'N'。
-        # my_tehais (前 13): 'E' x12 + 'S'。
-        # my_tsumohai (最后 1): 'N'。
-
-        self.assertEqual(self.bridge.my_tsumohai, "N")
-        self.assertIn("S", self.bridge.my_tehais)
+        self.assertEqual(self.bridge.my_tsumohai, "S")
+        self.assertIn("N", self.bridge.my_tehais)
         self.assertEqual(len(self.bridge.my_tehais), 13)
-
-        # 模拟拔北 (ActionBaBei)
-        # 我们需要模拟拔 'N'。
-        # 'N' 当前在 my_tsumohai。
 
         liqi_message_kita = {
             "method": ".lq.ActionPrototype",
@@ -475,11 +466,6 @@ class TestMajsoulBridgeKitaDebug(unittest.TestCase):
             },
         }
         self.bridge.parse_liqi(liqi_message_kita)
-
-        # 预期:
-        # 'N' (tsumohai) 被消耗。
-        # my_tehais 保持 'E' x12 + 'S'。
-        # my_tsumohai 变为 None。
 
         self.assertNotIn("N", self.bridge.my_tehais)
         self.assertIn("S", self.bridge.my_tehais)
