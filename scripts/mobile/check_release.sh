@@ -163,11 +163,12 @@ if sys.argv[1]:
     imported = wait_text('4-player model updated.')
     assert 'Mortal-S42' in imported, imported
     checked = verify_selected_models()
-    subprocess.run(['adb','shell','input','keyevent','KEYCODE_BACK'],check=True)
-    wait_click(lambda a: a.get('content-desc') == 'Open settings', 'settings after model check')
-    reveal_click(lambda a: a.get('text') == 'Check saved hand')
+    evidence = out/'mortal-s42.txt'
+    evidence.write_text(f'{imported}\n{checked}\n', encoding='utf-8')
+    reveal_click(lambda a: a.get('text') == 'Check saved hand', down=False)
     replay = wait_text('Saved hand:', scroll_down=True)
-    (out/'mortal-s42.txt').write_text(f'{imported}\n{checked}\n{replay}\n', encoding='utf-8')
+    with evidence.open('a', encoding='utf-8') as result:
+        result.write(f'{replay}\n')
     print('PASS: signed Android app imported Mortal-S42, checked both modes, and ran the native saved hand.')
     raise SystemExit(0)
 
