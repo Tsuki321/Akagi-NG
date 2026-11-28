@@ -216,14 +216,8 @@ while time.monotonic()<deadline:
     time.sleep(1)
 else:
     raise AssertionError('Signed release native replay did not return the reference decision')
-for _ in range(16):
-    if click(lambda a: a.get('content-desc')=='Close settings'):
-        break
-    subprocess.run(['adb','shell','input','swipe','1100','300','1100','800','350'],check=True)
-else:
-    raise AssertionError('Cannot reach Close settings')
-time.sleep(1)
-assert click(lambda a: a.get('content-desc')=='Collapse advice'), 'Cannot restore compact game'
+subprocess.run(['adb','shell','input','keyevent','KEYCODE_BACK'],check=True)
+wait_click(lambda a: a.get('content-desc')=='Collapse advice', 'Collapse advice after closing settings')
 print('PASS: signed release imported each model through Android DocumentsUI, retained independent choices after relaunch and reset, passed real inference, and restored compact controls.')
 PY
 # Reinstall the identical signed APK to exercise Android's update path.
